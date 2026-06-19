@@ -1,5 +1,6 @@
 from __future__ import annotations
 import uvicorn
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import routers.tournament as tournament_module
@@ -18,10 +19,19 @@ tournament_provider: ITournamentDataProvider = WheniskickoffProvider()
 historical_provider: IHistoricalDataProvider & IHeadToHeadProvider = OpenfootballProvider()
 event_provider: IEventDataProvider = StatsBombProvider()
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from db.engine import init_db
+    await init_db()
+    yield
+
+
 app = FastAPI(
     title="Copa 2026 API",
     description="World Cup 2026 companion API",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

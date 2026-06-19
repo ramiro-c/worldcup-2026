@@ -364,12 +364,11 @@ class OpenfootballParser:
 class OpenfootballProvider(IHistoricalDataProvider, IHeadToHeadProvider, ITeamDataProvider):
     def __init__(self):
         self._fetch_cache = MemoryCache(default_ttl=300)
-        self._parsed_cache = MemoryCache(default_ttl=300)
         self._parser = OpenfootballParser()
 
     async def _fetch(self, url: str) -> str | None:
-        is_fresh, cached = self._fetch_cache.get(url)
-        if is_fresh:
+        is_cache_fresh, cached = self._fetch_cache.get(url)
+        if is_cache_fresh:
             return cached
 
         async with httpx.AsyncClient() as client:
@@ -389,18 +388,22 @@ class OpenfootballProvider(IHistoricalDataProvider, IHeadToHeadProvider, ITeamDa
         for year in sorted(YEAR_DIR_MAP):
             try:
                 data = await self.get_tournament(year)
-                tournaments.append(
-                    {"year": data["year"], "name": data["name"], "host": data["host"]}
-                )
+                if data:
+                    tournaments.append(
+                        {"year": data["year"], "name": data["name"], "host": data["host"]}
+                    )
             except Exception:
                 continue
         return tournaments
 
     async def get_tournament(self, year: int) -> dict[str, Any]:
-        cache_key = f"tournament:{year}"
-        is_fresh, cached = self._parsed_cache.get(cache_key)
-        if is_fresh:
-            return cached
+        from db.engine import get_session
+        from db.repositories import read_historical_tournament, persist_historical
+
+        async with get_session() as s:
+            existing = await read_historical_tournament(s, year)
+        if existing is not None:
+            return existing
 
         directory = YEAR_DIR_MAP.get(year)
         if not directory:
@@ -418,44 +421,36 @@ class OpenfootballProvider(IHistoricalDataProvider, IHeadToHeadProvider, ITeamDa
             finals_data = self._parser.parse(finals_text)
             result["matches"].extend(finals_data["matches"])
 
-        self._parsed_cache.set(cache_key, result)
-        return result
+        async with get_session() as s:
+            await persist_historical(s, year, result)
+            await s.commit()
+            return await read_historical_tournament(s, year) or {}
 
     async def get_head_to_head(self, team1: str, team2: str) -> list[dict]:
-        matches: list[dict] = []
-        t1_canon = resolve_team_name(team1)
-        t2_canon = resolve_team_name(team2)
-        t1_lower = t1_canon.lower()
-        t2_lower = t2_canon.lower()
+        from db.engine import get_session
+        from db.repositories import read_head_to_head
+
         for year in YEAR_DIR_MAP:
             try:
-                tournament = await self.get_tournament(year)
-                for match in tournament.get("matches", []):
-                    mt1 = resolve_team_name(match["team1"]["name"]).lower()
-                    mt2 = resolve_team_name(match["team2"]["name"]).lower()
-                    if (mt1 == t1_lower and mt2 == t2_lower) or (
-                        mt1 == t2_lower and mt2 == t1_lower
-                    ):
-                        matches.append(match)
+                await self.get_tournament(year)
             except Exception:
                 continue
-        return matches
+
+        c1 = resolve_team_name(team1).lower()
+        c2 = resolve_team_name(team2).lower()
+        async with get_session() as s:
+            return await read_head_to_head(s, c1, c2)
 
     async def get_team_matches(self, team_name: str) -> list[dict]:
-        matches: list[dict] = []
-        team_canon = resolve_team_name(team_name)
-        team_lower = team_canon.lower()
+        from db.engine import get_session
+        from db.repositories import read_team_matches
+
         for year in YEAR_DIR_MAP:
             try:
-                tournament = await self.get_tournament(year)
-                for match in tournament.get("matches", []):
-                    mt1 = resolve_team_name(match["team1"]["name"]).lower()
-                    mt2 = resolve_team_name(match["team2"]["name"]).lower()
-                    if mt1 == team_lower or mt2 == team_lower:
-                        enriched = dict(match)
-                        enriched["tournament_year"] = year
-                        enriched["tournament_name"] = tournament.get("name", "")
-                        matches.append(enriched)
+                await self.get_tournament(year)
             except Exception:
                 continue
-        return matches
+
+        c = resolve_team_name(team_name).lower()
+        async with get_session() as s:
+            return await read_team_matches(s, c)
