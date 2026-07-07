@@ -94,11 +94,6 @@ export default function Bracket() {
     <div className="space-y-6">
       <h2 className="text-2xl font-bold">Eliminatorias</h2>
       <BracketRoundView rounds={rounds} />
-      {rounds.some((r) => r.provisional) && (
-        <p className="text-xs text-amber-400/80 mt-2">
-          * Los cruces de 16avos son provisorios. Se confirmarán al finalizar la fase de grupos.
-        </p>
-      )}
     </div>
   );
 }
