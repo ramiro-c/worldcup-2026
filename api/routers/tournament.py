@@ -207,8 +207,6 @@ def build_bracket_tree(raw_matches: list[dict]) -> list[dict]:
                 "label": label,
                 "matches": round_matches,
             }
-            if round_name == "round_of_32":
-                round_data["provisional"] = True
             rounds.append(round_data)
 
     return rounds
